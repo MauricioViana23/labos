@@ -1,0 +1,7 @@
+{
+  "name": "Wagner Monitor MVP",
+  "description": "A professional medical monitoring dashboard for patient Wagner Cunha, featuring lab results comparison, prescription tracking, health goals, and clinical conduct plans.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
