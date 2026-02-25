@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { 
-  Zap, 
-  Calendar, 
-  Target, 
-  TrendingUp, 
-  TrendingDown, 
-  Minus, 
-  Upload, 
+import {
+  Zap,
+  Calendar,
+  Target,
+  TrendingUp,
+  TrendingDown,
+  Minus,
+  Upload,
   Download,
   AlertTriangle,
   CheckCircle2,
@@ -21,16 +21,17 @@ import {
   Check
 } from 'lucide-react';
 import { Card, Badge, Button, TabsList, TabTrigger } from './components/UI';
-import { 
-  INITIAL_EXAM_DATA, 
-  EXAM_DATES, 
-  INITIAL_MEDICATIONS, 
-  INITIAL_SUPPLEMENTS, 
-  INITIAL_GOALS, 
-  INITIAL_FINDINGS, 
-  INITIAL_RECOMMENDATIONS 
-} from './data';
-import { PrescriptionItem, Goal, Recommendation, CriticalFinding, Priority } from './types';
+import { EXAM_DATES } from './data';
+import { Goal, Recommendation, CriticalFinding, Priority } from './types';
+import {
+  useExamRecords,
+  useMedications, useDeleteMedication,
+  useSupplements, useDeleteSupplement,
+  useGoals, useAddGoal, useUpdateGoal, useDeleteGoal,
+  useFindings, useAddFinding, useUpdateFinding, useDeleteFinding,
+  useRecommendations, useAddRecommendation, useUpdateRecommendation, useDeleteRecommendation,
+  useClinicalNote, useSaveClinicalNote,
+} from './hooks/useSupabaseData';
 
 // Helper function to check if a value is outside the reference range
 const checkAbnormal = (value: number | null | undefined, reference: string): boolean => {
@@ -68,14 +69,31 @@ const checkAbnormal = (value: number | null | undefined, reference: string): boo
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'Resumo' | 'Exames' | 'Prescrições' | 'Metas' | 'Conduta'>('Resumo');
   
-  // Data States
-  const [exams, setExams] = useState(INITIAL_EXAM_DATA);
-  const [meds, setMeds] = useState(INITIAL_MEDICATIONS);
-  const [supps, setSupps] = useState(INITIAL_SUPPLEMENTS);
-  const [goals, setGoals] = useState(INITIAL_GOALS);
-  const [findings, setFindings] = useState(INITIAL_FINDINGS);
-  const [recs, setRecs] = useState(INITIAL_RECOMMENDATIONS);
-  const [clinicalNote, setClinicalNote] = useState("Ajuste na levotiroxina realizado em fev/2026. Monitorar hematócrito mensalmente até estabilização.");
+  // Data from Supabase via React Query
+  const { data: exams = [] }        = useExamRecords();
+  const { data: meds = [] }         = useMedications();
+  const { data: supps = [] }        = useSupplements();
+  const { data: goals = [] }        = useGoals();
+  const { data: findings = [] }     = useFindings();
+  const { data: recs = [] }         = useRecommendations();
+  const { data: clinicalNote = '' } = useClinicalNote();
+
+  // Mutations
+  const deleteMed             = useDeleteMedication();
+  const deleteSupp            = useDeleteSupplement();
+  const addGoalMutation       = useAddGoal();
+  const updateGoalMutation    = useUpdateGoal();
+  const deleteGoalMutation    = useDeleteGoal();
+  const addFindingMutation    = useAddFinding();
+  const updateFindingMutation = useUpdateFinding();
+  const deleteFindingMutation = useDeleteFinding();
+  const addRecMutation        = useAddRecommendation();
+  const updateRecMutation     = useUpdateRecommendation();
+  const deleteRecMutation     = useDeleteRecommendation();
+  const saveNoteMutation      = useSaveClinicalNote();
+
+  // Local note draft state (only used while editing)
+  const [noteDraft, setNoteDraft] = useState<string | null>(null);
   const [isEditingNote, setIsEditingNote] = useState(false);
 
   // Form States
@@ -87,26 +105,14 @@ export const App: React.FC = () => {
   const comparisonDates = EXAM_DATES.slice(-2);
   const [prevDate, currDate] = comparisonDates;
 
-  // Deletes - Refactored for immediate action
-  const deleteItem = (e: React.MouseEvent, setter: React.Dispatch<React.SetStateAction<any[]>>, id: string) => {
-    // Ensure event handling is robust and stops propagation
-    if (e) {
-      e.preventDefault();
-      e.stopPropagation(); 
-    }
-    
-    // Immediate deletion as requested - removing confirmation dialog
-    setter(prev => prev.filter(item => item.id !== id));
-  };
-
   // --- HANDLERS ---
   const handleSaveGoal = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingGoal) return;
     if (editingGoal.id) {
-      setGoals(prev => prev.map(g => g.id === editingGoal.id ? { ...g, ...editingGoal } as Goal : g));
+      updateGoalMutation.mutate({ id: editingGoal.id, changes: editingGoal as Partial<Goal> });
     } else {
-      setGoals(prev => [...prev, { ...editingGoal, id: Math.random().toString(36).substr(2, 9), milestones: [], progress: 0 } as Goal]);
+      addGoalMutation.mutate(editingGoal as Omit<Goal, 'id' | 'milestones' | 'progress'>);
     }
     setEditingGoal(null);
   };
@@ -115,9 +121,12 @@ export const App: React.FC = () => {
     e.preventDefault();
     if (!editingFinding) return;
     if (editingFinding.id) {
-      setFindings(prev => prev.map(f => f.id === editingFinding.id ? { ...f, ...editingFinding } as CriticalFinding : f));
+      updateFindingMutation.mutate({ id: editingFinding.id, changes: editingFinding as Partial<CriticalFinding> });
     } else {
-      setFindings(prev => [...prev, { ...editingFinding, id: Math.random().toString(36).substr(2, 9), stats: editingFinding.stats || [] } as CriticalFinding]);
+      addFindingMutation.mutate({
+        ...editingFinding,
+        stats: editingFinding.stats ?? [],
+      } as Omit<CriticalFinding, 'id'>);
     }
     setEditingFinding(null);
   };
@@ -126,15 +135,31 @@ export const App: React.FC = () => {
     e.preventDefault();
     if (!editingRec) return;
     if (editingRec.id) {
-      setRecs(prev => prev.map(r => r.id === editingRec.id ? { ...r, ...editingRec } as Recommendation : r));
+      updateRecMutation.mutate({ id: editingRec.id, changes: editingRec as Partial<Recommendation> });
     } else {
-      setRecs(prev => [...prev, { ...editingRec, id: Math.random().toString(36).substr(2, 9), completed: false } as Recommendation]);
+      addRecMutation.mutate({ ...editingRec, completed: false } as Omit<Recommendation, 'id' | 'completed'>);
     }
     setEditingRec(null);
   };
 
   const toggleRecStatus = (id: string) => {
-    setRecs(prev => prev.map(r => r.id === id ? { ...r, completed: !r.completed } : r));
+    const rec = recs.find(r => r.id === id);
+    if (rec) {
+      updateRecMutation.mutate({ id, changes: { completed: !rec.completed } });
+    }
+  };
+
+  const handleNoteToggle = () => {
+    if (isEditingNote) {
+      if (noteDraft !== null) {
+        saveNoteMutation.mutate(noteDraft);
+      }
+      setNoteDraft(null);
+      setIsEditingNote(false);
+    } else {
+      setNoteDraft(clinicalNote);
+      setIsEditingNote(true);
+    }
   };
 
   return (
@@ -260,15 +285,15 @@ export const App: React.FC = () => {
                 <Card className="bg-blue-600 text-white border-none shadow-blue-200 shadow-lg">
                   <div className="flex justify-between items-center mb-2">
                     <h3 className="font-bold flex items-center gap-2"><Shield size={18} /> Nota Clínica</h3>
-                    <Button variant="ghost" size="icon" className="text-blue-200 hover:text-white" onClick={() => setIsEditingNote(!isEditingNote)}>
+                    <Button variant="ghost" size="icon" className="text-blue-200 hover:text-white" onClick={handleNoteToggle}>
                       {isEditingNote ? <Check size={16} /> : <Edit2 size={16} />}
                     </Button>
                   </div>
                   {isEditingNote ? (
-                    <textarea 
+                    <textarea
                       className="w-full bg-blue-700 text-white p-2 rounded text-xs border border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-400"
-                      value={clinicalNote}
-                      onChange={(e) => setClinicalNote(e.target.value)}
+                      value={noteDraft ?? ''}
+                      onChange={(e) => setNoteDraft(e.target.value)}
                       rows={4}
                       autoFocus
                     />
@@ -362,7 +387,7 @@ export const App: React.FC = () => {
                           <p className="text-xs text-slate-500 mt-1 uppercase font-bold tracking-wider">{med.timing} | {med.duration}</p>
                           <p className="text-sm text-slate-700 mt-2 italic">"{med.instructions}"</p>
                         </div>
-                        <Button variant="ghost" size="icon" className="text-slate-400 hover:text-red-500 p-2 z-20 relative" onClick={(e) => deleteItem(e, setMeds, med.id)}>
+                        <Button variant="ghost" size="icon" className="text-slate-400 hover:text-red-500 p-2 z-20 relative" onClick={(e) => { e.preventDefault(); e.stopPropagation(); deleteMed.mutate(med.id); }}>
                           <Trash2 size={20} />
                         </Button>
                       </div>
@@ -382,7 +407,7 @@ export const App: React.FC = () => {
                           <p className="text-xs text-slate-500 mt-1 uppercase font-bold tracking-wider">{supp.timing} | {supp.duration}</p>
                           <p className="text-sm text-slate-700 mt-2 italic">"{supp.instructions}"</p>
                         </div>
-                        <Button variant="ghost" size="icon" className="text-slate-400 hover:text-red-500 p-2 z-20 relative" onClick={(e) => deleteItem(e, setSupps, supp.id)}>
+                        <Button variant="ghost" size="icon" className="text-slate-400 hover:text-red-500 p-2 z-20 relative" onClick={(e) => { e.preventDefault(); e.stopPropagation(); deleteSupp.mutate(supp.id); }}>
                           <Trash2 size={20} />
                         </Button>
                       </div>
@@ -461,7 +486,7 @@ export const App: React.FC = () => {
                     <Button variant="ghost" size="icon" className="h-9 w-9 text-slate-400 hover:text-blue-600 hover:bg-blue-50" onClick={(e) => { e.stopPropagation(); setEditingGoal(goal); }}>
                       <Edit2 size={18} />
                     </Button>
-                    <Button variant="ghost" size="icon" className="h-9 w-9 text-slate-400 hover:text-red-500 hover:bg-red-50" onClick={(e) => deleteItem(e, setGoals, goal.id)}>
+                    <Button variant="ghost" size="icon" className="h-9 w-9 text-slate-400 hover:text-red-500 hover:bg-red-50" onClick={(e) => { e.preventDefault(); e.stopPropagation(); deleteGoalMutation.mutate(goal.id); }}>
                       <Trash2 size={18} />
                     </Button>
                   </div>
@@ -547,7 +572,7 @@ export const App: React.FC = () => {
                       <Button variant="ghost" size="icon" className="h-10 w-10 text-slate-400 hover:text-blue-600 hover:bg-blue-50" onClick={(e) => { e.stopPropagation(); setEditingFinding(finding); }}>
                         <Edit2 size={20} />
                       </Button>
-                      <Button variant="ghost" size="icon" className="h-10 w-10 text-slate-400 hover:text-red-500 hover:bg-red-50" onClick={(e) => deleteItem(e, setFindings, finding.id)}>
+                      <Button variant="ghost" size="icon" className="h-10 w-10 text-slate-400 hover:text-red-500 hover:bg-red-50" onClick={(e) => { e.preventDefault(); e.stopPropagation(); deleteFindingMutation.mutate(finding.id); }}>
                         <Trash2 size={20} />
                       </Button>
                     </div>
@@ -649,7 +674,7 @@ export const App: React.FC = () => {
                             <Button variant="ghost" size="icon" className="h-9 w-9 text-slate-400 hover:text-blue-500 hover:bg-blue-50" onClick={(e) => { e.stopPropagation(); setEditingRec(rec); }}>
                               <Edit2 size={16} />
                             </Button>
-                            <Button variant="ghost" size="icon" className="h-9 w-9 text-slate-400 hover:text-red-500 hover:bg-red-50" onClick={(e) => deleteItem(e, setRecs, rec.id)}>
+                            <Button variant="ghost" size="icon" className="h-9 w-9 text-slate-400 hover:text-red-500 hover:bg-red-50" onClick={(e) => { e.preventDefault(); e.stopPropagation(); deleteRecMutation.mutate(rec.id); }}>
                               <Trash2 size={16} />
                             </Button>
                           </div>
